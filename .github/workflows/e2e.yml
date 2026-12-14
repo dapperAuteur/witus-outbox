@@ -10,8 +10,13 @@
 #    the first merge to main and covers every deployment after that.
 # 2. If the Vercel project has Deployment Protection enabled, preview URLs 401 for the runner.
 #    Fix: Vercel → Project → Deployment Protection → "Protection Bypass for Automation", copy the
-#    secret into the repo's Actions secrets as VERCEL_AUTOMATION_BYPASS_SECRET. Public previews
-#    need nothing.
+#    secret into the repo's Actions secrets as VERCEL_AUTOMATION_BYPASS_SECRET. Without that
+#    secret the preview job skips its tests with a notice instead of failing.
+# 3. The production smoke job tests the public host, https://outbox.witus.online (the domain in
+#    CLAUDE.md), not environment_url. environment_url is the per-deployment *.vercel.app URL,
+#    which Deployment Protection puts behind a Vercel login, so every smoke test got Vercel's
+#    HTML instead of the app and the job failed on every Production deploy. Vercel reports
+#    success after the production alias moves, so the public host serves this deploy.
 name: e2e
 
 on:
@@ -26,17 +31,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Check the protection bypass secret
+        id: bypass
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          if [ -z "$VERCEL_AUTOMATION_BYPASS_SECRET" ]; then
+            echo "::notice::Preview e2e skipped: VERCEL_AUTOMATION_BYPASS_SECRET is not set, so the protected preview URL would answer with Vercel's login page. Set it (Vercel, witus-outbox, Settings, Deployment Protection, Protection Bypass for Automation) to run this job."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.bypass.outputs.run == 'true'
         with:
           # Test the code that was actually deployed, not whatever main points at right now.
           ref: ${{ github.event.deployment.sha }}
       - uses: actions/setup-node@v4
+        if: steps.bypass.outputs.run == 'true'
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+        if: steps.bypass.outputs.run == 'true'
       - run: npx playwright install --with-deps chromium
+        if: steps.bypass.outputs.run == 'true'
       - name: Run e2e suite against the preview URL
+        if: steps.bypass.outputs.run == 'true'
         run: npx playwright test
         env:
           PLAYWRIGHT_BASE_URL: ${{ github.event.deployment_status.environment_url }}
@@ -68,4 +89,5 @@ jobs:
       - name: Run @smoke tests against production
         run: npx playwright test --grep "@smoke" --project=desktop
         env:
-          PLAYWRIGHT_BASE_URL: ${{ github.event.deployment_status.environment_url }}
+          # The public host, not environment_url (see note 3 at the top of this file).
+          PLAYWRIGHT_BASE_URL: https://outbox.witus.online
