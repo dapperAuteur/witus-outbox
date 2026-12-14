@@ -42,7 +42,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   let res: Response;
   try {
     res = await fetch(
-      `https://app.ocoya.com/api/_public/v1/social-profiles?workspaceId=${encodeURIComponent(workspaceId)}`,
+      // Ocoya reads this value as `brandId` since 1 September 2026; the old
+      // `workspaceId` parameter was removed (https://docs.ocoya.com/changelog.md).
+      `https://www.app.ocoya.com/api/_public/v1/social-profiles?brandId=${encodeURIComponent(workspaceId)}`,
       {
         headers: {
           "X-API-Key": env.OCOYA_API_KEY,
