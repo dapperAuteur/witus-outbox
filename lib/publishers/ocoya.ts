@@ -16,7 +16,19 @@ import type {
 
 // Ocoya API. Auth: X-API-Key header. Base URL + endpoints from
 // https://docs.ocoya.com/. 60 req/min rate limit per key.
-const OCOYA_BASE = "https://app.ocoya.com/api/_public/v1";
+// The base is the server the official spec names
+// (https://docs.ocoya.com/openapi.json, read 2026-12-14); the bare
+// app.ocoya.com host answers 308 to it.
+//
+// Ocoya renamed `workspaceId` to `brandId` on 1 September 2026 and removed
+// the old name, so requests that still send it fail
+// (https://docs.ocoya.com/changelog.md). The value is unchanged, which is
+// why OCOYA_WORKSPACE_IDS and our `workspace` naming stay as they are: only
+// the query parameter Ocoya reads is called brandId.
+const OCOYA_BASE = "https://www.app.ocoya.com/api/_public/v1";
+
+/** Page size for GET /post; a full page means there may be another. */
+const LIST_PAGE_SIZE = 50;
 
 interface OcoyaContext {
   apiKey: string;
@@ -96,7 +108,7 @@ const adapter: PublisherAdapter = {
     }
     const res = await ocoyaFetch(
       ctx.apiKey,
-      `/social-profiles?workspaceId=${encodeURIComponent(ctx.workspaceId)}`
+      `/social-profiles?brandId=${encodeURIComponent(ctx.workspaceId)}`
     );
     if (!res.ok) {
       // Read the error detail so the operator can tell apart 401/403 (bad key)
@@ -182,7 +194,7 @@ const adapter: PublisherAdapter = {
 
     const res = await ocoyaFetch(
       ctx.apiKey,
-      `/post?workspaceId=${encodeURIComponent(ctx.workspaceId)}`,
+      `/post?brandId=${encodeURIComponent(ctx.workspaceId)}`,
       {
         method: "POST",
         body: JSON.stringify({
@@ -245,27 +257,40 @@ const adapter: PublisherAdapter = {
   ): Promise<{ posts: PublisherPostStatus[]; hasMore: boolean }> {
     const ctx = getContext(workspaceId);
     if (!ctx) return { posts: [], hasMore: false };
-    const ocoyaStatuses = statuses.map((s) => s.toUpperCase()).join(",");
-    const res = await ocoyaFetch(
-      ctx.apiKey,
-      `/post?statuses=${encodeURIComponent(ocoyaStatuses)}&perPage=50&page=${page}&workspaceId=${encodeURIComponent(ctx.workspaceId)}`
-    );
-    if (!res.ok) return { posts: [], hasMore: false };
-    const body = (await res.json()) as {
-      data?: Array<{
-        id?: string | number;
-        postGroupId?: string | number;
-        post_group_id?: string | number;
-        status?: string;
-        error?: string;
-        postedAt?: string;
-      }>;
-      hasMore?: boolean;
+    // Documented contract (https://docs.ocoya.com/openapi.json, GET /post):
+    // `statuses` is a repeated parameter (statuses=POSTED&statuses=ERROR),
+    // `page` is zero-based, and the answer is a top-level JSON array with no
+    // hasMore flag. Reading `body.data` (the old code) always found nothing,
+    // so the reconciler never flipped a row.
+    const params = new URLSearchParams();
+    params.set("brandId", ctx.workspaceId);
+    for (const s of statuses) params.append("statuses", s.toUpperCase());
+    params.set("perPage", String(LIST_PAGE_SIZE));
+    params.set("page", String(page));
+    const res = await ocoyaFetch(ctx.apiKey, `/post?${params.toString()}`);
+    if (!res.ok) {
+      console.error(
+        "[ocoya] getPostsByStatus status=%d workspace=%s detail=%s",
+        res.status,
+        ctx.workspaceId,
+        await readErrorDetail(res)
+      );
+      return { posts: [], hasMore: false };
+    }
+    type ListedPost = {
+      id?: string | number;
+      postGroupId?: string | number;
+      post_group_id?: string | number;
+      status?: string;
+      error?: string;
+      postedAt?: string;
     };
-    const posts = (body.data ?? [])
+    const body = (await res.json()) as ListedPost[] | { data?: ListedPost[] };
+    const items = Array.isArray(body) ? body : (body.data ?? []);
+    const posts = items
       .map(mapOcoyaPost)
       .filter((p): p is PublisherPostStatus => p !== null);
-    return { posts, hasMore: body.hasMore ?? false };
+    return { posts, hasMore: items.length >= LIST_PAGE_SIZE };
   },
 
   async updateScheduledAt(externalId, scheduledAt): Promise<void> {

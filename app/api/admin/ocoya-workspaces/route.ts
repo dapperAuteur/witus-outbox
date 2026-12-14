@@ -6,7 +6,11 @@ import { getEnv } from "@/lib/env";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const OCOYA_BASE = "https://app.ocoya.com/api/_public/v1";
+// Server from https://docs.ocoya.com/openapi.json (read 2026-12-14). Ocoya
+// replaced GET /workspaces with GET /brands on 1 September 2026 and removed
+// the old path (https://docs.ocoya.com/changelog.md); a brand id is the same
+// value we store as a workspace id in OCOYA_WORKSPACE_IDS.
+const OCOYA_BASE = "https://www.app.ocoya.com/api/_public/v1";
 
 interface OcoyaWorkspace {
   id: string;
@@ -34,7 +38,7 @@ export async function GET(): Promise<NextResponse> {
 
   let res: Response;
   try {
-    res = await fetch(`${OCOYA_BASE}/workspaces`, {
+    res = await fetch(`${OCOYA_BASE}/brands`, {
       method: "GET",
       headers: {
         "X-API-Key": env.OCOYA_API_KEY,
