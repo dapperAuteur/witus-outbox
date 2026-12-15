@@ -306,3 +306,113 @@ describe("mapOcoyaPost", () => {
     expect(result?.postedAt).toEqual(new Date("2026-05-06T19:00:00Z"));
   });
 });
+
+// Ocoya's REST contract as its official docs state it, read 2026-12-14:
+//   - https://docs.ocoya.com/openapi.json (API 1.4.0): GET /post takes
+//     `brandId` (required), `statuses` as a repeated query parameter
+//     (style form, explode true), zero-based `page`, `perPage`, and answers a
+//     top-level JSON array, newest scheduled first. Each item's `id` is the
+//     same id POST /post returns as `postGroupId`.
+//   - https://docs.ocoya.com/changelog.md, 1 September 2026 (Breaking): the
+//     `workspaceId` query parameter is now `brandId` on every endpoint; the
+//     old name was removed, so requests using it fail. Same value.
+// Before this block the reconciler sent `workspaceId` and a comma-joined
+// `statuses`, and read `body.data`, so every tick saw zero posts and never
+// flipped a row (0 rows flipped across 17,808 ticks).
+describe("ocoyaAdapter: documented REST contract", () => {
+  const LIVE_ENV = {
+    OCOYA_API_KEY: "test-key-not-real",
+    OCOYA_WORKSPACE_IDS: JSON.stringify([{ name: "main", id: "brand-abc" }]),
+  };
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  /** One GET /post item in the documented shape (required fields only). */
+  function listedPost(id: string, status: string) {
+    return {
+      id,
+      status,
+      createdAt: "2026-05-06T18:00:00Z",
+      scheduledAt: "2026-05-07T15:00:00Z",
+      campaignId: null,
+      campaign: null,
+      workflowId: null,
+      workflow: null,
+      posts: [],
+      channels: [],
+    };
+  }
+
+  it("getPostsByStatus reads the top-level array Ocoya returns", async () => {
+    const adapter = await loadAdapter(LIVE_ENV);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse([
+        listedPost("group-posted", "POSTED"),
+        listedPost("group-error", "ERROR"),
+      ])
+    );
+
+    const result = await adapter.getPostsByStatus(["posted", "error"], 0, "brand-abc");
+
+    expect(result.posts.map((p) => [p.externalId, p.status])).toEqual([
+      ["group-posted", "posted"],
+      ["group-error", "error"],
+    ]);
+    // Fewer items than perPage means this was the last page.
+    expect(result.hasMore).toBe(false);
+  });
+
+  it("getPostsByStatus asks for the next page when a page comes back full", async () => {
+    const adapter = await loadAdapter(LIVE_ENV);
+    const full = Array.from({ length: 50 }, (_, i) => listedPost(`g-${i}`, "POSTED"));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(full));
+
+    const result = await adapter.getPostsByStatus(["posted", "error"], 0, "brand-abc");
+
+    expect(result.posts).toHaveLength(50);
+    expect(result.hasMore).toBe(true);
+  });
+
+  it("getPostsByStatus sends brandId and one statuses parameter per status", async () => {
+    const adapter = await loadAdapter(LIVE_ENV);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse([]));
+
+    await adapter.getPostsByStatus(["posted", "error"], 2, "brand-abc");
+
+    const url = new URL(String(fetchSpy.mock.calls[0][0]));
+    expect(url.origin + url.pathname).toBe("https://www.app.ocoya.com/api/_public/v1/post");
+    expect(url.searchParams.get("brandId")).toBe("brand-abc");
+    expect(url.searchParams.has("workspaceId")).toBe(false);
+    expect(url.searchParams.getAll("statuses")).toEqual(["POSTED", "ERROR"]);
+    expect(url.searchParams.get("page")).toBe("2");
+  });
+
+  it("createPost and listProfiles send brandId, not the removed workspaceId", async () => {
+    const adapter = await loadAdapter(LIVE_ENV);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ postGroupId: "new-group" }, 201))
+      .mockResolvedValueOnce(jsonResponse([]));
+
+    const created = await adapter.createPost({
+      caption: "hello",
+      mediaUrls: [],
+      socialProfileIds: ["profile-1"],
+      workspaceId: "brand-abc",
+      scheduledAt: new Date("2026-12-20T15:00:00Z"),
+    });
+    await adapter.listProfiles("brand-abc");
+
+    expect(created).toEqual({ ok: true, externalId: "new-group" });
+    for (const call of fetchSpy.mock.calls) {
+      const url = new URL(String(call[0]));
+      expect(url.searchParams.get("brandId")).toBe("brand-abc");
+      expect(url.searchParams.has("workspaceId")).toBe(false);
+    }
+  });
+});
