@@ -1,11 +1,12 @@
 # scripts/
 
-Local-only CLI utilities. None of these run on Vercel.
+Local-only CLI utilities. None of these run on Vercel. `db/migrate.mjs` also runs in GitHub Actions.
 
 | File | Purpose |
 |---|---|
 | [`import-radaar-csv.ts`](./import-radaar-csv.ts) | Reads the consultant's RADAAR-format CSV, signs each row, and POSTs to outbox `/api/ingest`. Idempotent on `(source, external_ref)` — safe to rerun. |
 | [`sync-social-profiles.ts`](./sync-social-profiles.ts) | Triggers a profile sync from the active publisher backend (Ocoya at v1) into the local `social_profile` table. POSTs to outbox `/api/admin/sync-profiles` with a Bearer token; the publisher API key never touches your laptop. |
+| [`db/migrate.mjs`](./db/migrate.mjs) | Applies `db/migrations` to a Neon database (`migrate`), reports what is applied (`status`), or records the one-time baseline (`baseline`). Runs from `.github/workflows/migrate-production.yml` after a merge to `main`, or from the laptop with the direct string in the shell. See [`docs/01-operations.md`](../docs/01-operations.md), Production migrations. Helpers in `db/migrate-lib.mjs`. |
 
 ## `import-radaar-csv.ts`
 

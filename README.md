@@ -18,7 +18,7 @@ DB columns are publisher-agnostic (`publisher_backend`, `publisher_post_id`, `pu
 ## Stack
 
 - Next.js 16 (App Router) on Vercel
-- Drizzle ORM + Neon Postgres
+- Drizzle ORM + Neon Postgres; schema changes ship as generated migrations, applied by the **Migrate production database** workflow after each merge (see [`docs/01-operations.md`](./docs/01-operations.md))
 - NextAuth v4 (email magic link, single admin via `ADMIN_EMAIL`)
 - Tailwind CSS v4
 - Zod validation, Vitest tests
