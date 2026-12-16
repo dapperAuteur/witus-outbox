@@ -1,0 +1,82 @@
+# Migrate WitUS Outbox's production Neon database after a merge to main, so nobody pastes a
+# connection string. Post-deploy automation rule (gemini/witus CLAUDE.md, shared rules v9).
+#
+# Runs when a push to main changes a migration, the migrate script or the drizzle config, and on
+# demand (Actions -> "Migrate production database" -> Run workflow) with a mode:
+#   migrate   apply pending migrations (the default, and what every push runs)
+#   status    report what is applied and pending; changes nothing
+#   baseline  once: production was built with `drizzle-kit push`, so record 0000 as applied
+#             without running it (the script refuses if the database differs from 0000)
+# It reads one repository secret, NEON_DIRECT_URL: the Neon DIRECT (unpooled) connection string of
+# the production branch, handed to the script as STORAGE_DATABASE_URL_UNPOOLED, the first name
+# drizzle.config.ts reads. Set it once without the value appearing anywhere
+# (docs/01-operations.md, "Production migrations"):
+#   neon connection-string main --project-id withered-recipe-10297619 | gh secret set NEON_DIRECT_URL --repo dapperAuteur/witus-outbox
+# GitHub masks the value in every log line. The job fails closed when the secret is missing.
+#
+# Safe to run twice: drizzle applies only migrations newer than the newest row in
+# drizzle.__drizzle_migrations. Never runs `drizzle-kit push`, which can drop a column.
+# Timing: Vercel deploys the same push in parallel, so keep migrations additive (new tables, new
+# nullable columns): the old code keeps working while this runs.
+name: Migrate production database
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "db/migrations/**"
+      - "scripts/db/migrate.mjs"
+      - "scripts/db/migrate-lib.mjs"
+      - "drizzle.config.ts"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "migrate applies pending migrations; status changes nothing; baseline runs once"
+        type: choice
+        options: [migrate, status, baseline]
+        default: migrate
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-production
+  # Never cancel a migration halfway: a second merge waits for the first run to finish.
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODE: ${{ inputs.mode || 'migrate' }}
+    steps:
+      - name: Require NEON_DIRECT_URL
+        env:
+          NEON_DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
+        run: |
+          if [ -z "$NEON_DIRECT_URL" ]; then
+            echo "::error::Set the repository secret NEON_DIRECT_URL (docs/01-operations.md, Production migrations)."
+            {
+              echo "### WitUS Outbox migrations"
+              echo
+              echo "Not run: the repository secret NEON_DIRECT_URL is not set. See docs/01-operations.md, Production migrations."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      # Node 22, matching e2e.yml (this repo has no ci.yml).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run migrations (${{ env.MODE }})
+        env:
+          STORAGE_DATABASE_URL_UNPOOLED: ${{ secrets.NEON_DIRECT_URL }}
+        run: node scripts/db/migrate.mjs "$MODE"
