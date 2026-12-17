@@ -93,9 +93,9 @@ export async function GET(): Promise<NextResponse> {
     );
     const hint =
       meta.code === "42P01"
-        ? "Run `npm run db:push` against this environment's Neon branch — a table is missing."
+        ? "A table is missing. Production: run the Migrate production database workflow (docs/01-operations.md). Another branch: npm run db:migrate."
         : meta.code === "42703"
-          ? "Run `npm run db:push` — a column is missing."
+          ? "A column is missing. Production: run the Migrate production database workflow (docs/01-operations.md). Another branch: npm run db:migrate."
           : null;
     return NextResponse.json(
       {

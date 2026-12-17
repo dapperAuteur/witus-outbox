@@ -47,8 +47,8 @@ plans/
 # Claude Code local config
 .claude/
 
-# drizzle meta (drizzle-kit regenerates from schema.ts)
-/db/migrations/meta/
+# db/migrations/meta/ is tracked: drizzle's migrator reads meta/_journal.json, and drizzle-kit
+# generate diffs the next schema change against the latest meta/NNNN_snapshot.json.
 
 AGENTS.md
 .env*.local

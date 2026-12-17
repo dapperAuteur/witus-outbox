@@ -51,8 +51,8 @@ export interface ErrorMeta {
   name: string;
   /**
    * Postgres SQLSTATE code when the error came from a DB call. Common values:
-   *   - `42P01` undefined_table (run `db:push`)
-   *   - `42703` undefined_column (run `db:push`)
+   *   - `42P01` undefined_table (a migration has not run: docs/01-operations.md)
+   *   - `42703` undefined_column (a migration has not run: docs/01-operations.md)
    *   - `23505` unique_violation
    *   - `23503` foreign_key_violation
    * `null` when the error isn't from Postgres or doesn't carry a code.
