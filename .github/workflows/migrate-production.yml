@@ -70,7 +70,9 @@ jobs:
       # Node 22, matching e2e.yml (this repo has no ci.yml).
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          # Node 24 ships npm 11, the version that writes this lockfile. Node 22 ships npm 10, whose `npm ci`
+          # rejects it ("Missing: esbuild@... from lock file"); ci.yml already runs on 24 and passes.
+          node-version: 24
           cache: "npm"
 
       - name: Install dependencies
