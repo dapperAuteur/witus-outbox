@@ -50,7 +50,9 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.bypass.outputs.run == 'true'
         with:
-          node-version: 22
+          # Node 24 ships npm 11, the version that writes this lockfile. Node 22 ships npm 10, whose `npm ci`
+          # rejects it ("Missing: esbuild@... from lock file"); ci.yml already runs on 24 and passes.
+          node-version: 24
           cache: npm
       - run: npm ci
         if: steps.bypass.outputs.run == 'true'
@@ -82,7 +84,9 @@ jobs:
           ref: ${{ github.event.deployment.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Node 24 ships npm 11, the version that writes this lockfile. Node 22 ships npm 10, whose `npm ci`
+          # rejects it ("Missing: esbuild@... from lock file"); ci.yml already runs on 24 and passes.
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
